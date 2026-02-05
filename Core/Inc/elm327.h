@@ -2,8 +2,18 @@
 #define ELM327_H
 
 #include "main.h"
+#include "usart.h"
 #include <stdbool.h>
 
+#define ELM_UART huart1
+
+void elm_init();
+
+void ELM_OnRxChar(UART_HandleTypeDef *huart);
+
+void ELM_send(const char *message);
+
+bool elm_get_last_message(char *message);
 
 bool elm_parse_rpm(char *resp, uint16_t *rpm_out);
 bool elm_parse_speed(char *resp, uint16_t *speed);

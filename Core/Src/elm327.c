@@ -1,7 +1,102 @@
 #include "elm327.h"
 
+#include "queue.h"
 #include <string.h>
 
+#define ELM_LINE_MAX 256
+
+static uint8_t rx_buffer;
+static char elm_line[ELM_LINE_MAX];
+static uint16_t elm_len = 0;
+
+volatile bool elm_is_ready = true;
+
+Queue elm_queue;
+
+void elm_init()
+{
+  Queue_Init(&elm_queue);
+  HAL_UART_Receive_IT(&ELM_UART, &rx_buffer, 1);
+
+  HAL_Delay(500); // Oczekiwanie na gotowość ELM327
+
+  char response[MAX_MESSAGE_SIZE];
+
+  // Reset ELM327
+  ELM_send("ATZ");
+  HAL_Delay(1000);
+  // Czyść odpowiedzi (wersja ELM327)
+  while (elm_get_last_message(response))
+    ;
+
+  // Wyłączenie echa
+  ELM_send("ATE0");
+  HAL_Delay(300);
+  // Czyść odpowiedź "OK"
+  while (elm_get_last_message(response))
+    ;
+
+  // Automatyczne wykrywanie protokołu
+  ELM_send("ATSP0");
+  HAL_Delay(300);
+  // Czyść odpowiedź "OK"
+  while (elm_get_last_message(response))
+    ;
+}
+
+void ELM_send(const char *message)
+{
+  while (!elm_is_ready)
+  {
+  }
+
+  HAL_UART_Transmit(&ELM_UART, (uint8_t *)message, strlen(message),
+                    HAL_MAX_DELAY);
+  HAL_UART_Transmit(&ELM_UART, (uint8_t *)"\r", 1, HAL_MAX_DELAY);
+}
+
+bool elm_get_last_message(char *message)
+{
+  if (!Queue_IsEmpty(&elm_queue))
+  {
+    return Deque(&elm_queue, message);
+  }
+  return false;
+}
+
+void ELM_OnRxChar(UART_HandleTypeDef *huart)
+{
+  if (huart == &ELM_UART)
+  {
+    if (rx_buffer == '>')
+    {
+      elm_is_ready = true;
+      return;
+    }
+    else if (rx_buffer == '\n' || rx_buffer == '\r')
+    {
+      if (elm_len > 0)
+      {
+        elm_line[elm_len] = '\0';
+        Enque(&elm_queue, elm_line);
+      }
+      elm_len = 0;
+    }
+    else
+    {
+      if (elm_len < ELM_LINE_MAX - 1)
+      {
+        elm_line[elm_len++] = rx_buffer;
+      }
+      else
+      {
+        elm_len = 0;
+      }
+    }
+
+    HAL_UART_Receive_IT(&ELM_UART, &rx_buffer, 1);
+  }
+}
 
 static void clean_string(char *s)
 {
@@ -41,7 +136,7 @@ static bool hex_to_byte(const char *c, uint8_t *out)
 }
 
 // rpm
-bool elm_parse_RPM(char *resp, uint16_t *rpm_out)
+bool elm_parse_rpm(char *resp, uint16_t *rpm_out)
 {
   clean_string(resp);
   const char *pref = "410C";
@@ -61,7 +156,7 @@ bool elm_parse_RPM(char *resp, uint16_t *rpm_out)
 }
 
 // km/h
-bool elm_parse_SPEED(char *resp, uint16_t *speed)
+bool elm_parse_speed(char *resp, uint16_t *speed)
 {
   clean_string(resp);
   const char *pref = "410D";
